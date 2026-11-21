@@ -1069,6 +1069,83 @@ void Test_LEDDriver_CW_CTBoundedRange() {
 	SELFTEST_ASSERT_CHANNEL(3, 100);
 	SELFTEST_ASSERT_CHANNEL(4, 100);
 }
+void Test_LEDDriver_CW_ConstantPower() {
+	int t;
+	char buffer[64];
+
+	// reset whole device
+	SIM_ClearOBK(0);
+
+	// CW bulb, cold on channel 3, warm on channel 4
+	PIN_SetPinRoleForPinIndex(24, IOR_PWM);
+	PIN_SetPinChannelForPinIndex(24, 3);
+	PIN_SetPinRoleForPinIndex(26, IOR_PWM);
+	PIN_SetPinChannelForPinIndex(26, 4);
+
+	CMD_ExecuteCommand("led_enableAll 1", 0);
+	CMD_ExecuteCommand("led_dimmer 100", 0);
+	// 100..500 gives round shares: 300 is the middle, 200 is 25% warm
+	CMD_ExecuteCommand("CTRange 100 500", 0);
+
+	// flag off: default max normalization stays as it was
+	CMD_ExecuteCommand("led_temperature 300", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 100.0f, 0.1f);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(4), 100.0f, 0.1f);
+	CMD_ExecuteCommand("led_temperature 200", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 100.0f, 0.1f);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(4), 33.33f, 0.1f);
+
+	// flag is listed on the flags page
+	Test_FakeHTTPClientPacket_GET("cfg_generic");
+	SELFTEST_ASSERT_HTML_REPLY_CONTAINS("Flag 52 - [LED] Constant power CW mixing");
+
+	CFG_SetFlag(OBK_FLAG_LED_CONSTANT_POWER_CW, true);
+
+	// scale ends are the same as before
+	CMD_ExecuteCommand("led_temperature 100", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 100.0f, 0.1f);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(4), 0.0f, 0.1f);
+	CMD_ExecuteCommand("led_temperature 500", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 0.0f, 0.1f);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(4), 100.0f, 0.1f);
+	// middle and quarter split the same total
+	CMD_ExecuteCommand("led_temperature 300", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 50.0f, 0.1f);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(4), 50.0f, 0.1f);
+	CMD_ExecuteCommand("led_temperature 200", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 75.0f, 0.1f);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(4), 25.0f, 0.1f);
+
+	// over the whole scale warm share is linear and the sum is constant,
+	// at full and at half brightness (gamma 2.2: 0.5^2.2 = 21.76%)
+	for (t = 100; t <= 500; t += 10) {
+		snprintf(buffer, sizeof(buffer), "led_temperature %i", t);
+		CMD_ExecuteCommand("led_dimmer 100", 0);
+		CMD_ExecuteCommand(buffer, 0);
+		SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(4), (t - 100) / 4.0f, 0.1f);
+		SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3) + CHANNEL_GetFloat(4), 100.0f, 0.2f);
+		CMD_ExecuteCommand("led_dimmer 50", 0);
+		SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3) + CHANNEL_GetFloat(4), 21.76f, 0.1f);
+	}
+
+	// CTRange is still respected
+	CMD_ExecuteCommand("led_dimmer 100", 0);
+	CMD_ExecuteCommand("CTRange 200 400", 0);
+	CMD_ExecuteCommand("led_temperature 300", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 50.0f, 0.1f);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(4), 50.0f, 0.1f);
+
+	// old linear mode has no output gamma, sum must still be constant
+	CFG_SetFlag(OBK_FLAG_LED_USE_OLD_LINEAR_MODE, true);
+	CMD_ExecuteCommand("led_temperature 300", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 50.0f, 0.1f);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(4), 50.0f, 0.1f);
+	CMD_ExecuteCommand("led_dimmer 50", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3) + CHANNEL_GetFloat(4), 50.0f, 0.2f);
+
+	CFG_SetFlag(OBK_FLAG_LED_USE_OLD_LINEAR_MODE, false);
+	CFG_SetFlag(OBK_FLAG_LED_CONSTANT_POWER_CW, false);
+}
 void Test_LEDDriver_RGB_ColorBlendLimit() {
 	// reset whole device
 	SIM_ClearOBK(0);
@@ -1133,6 +1210,7 @@ void Test_LEDDriver() {
 	Test_LEDDriver_CW_OtherChannels();
 	Test_LEDDriver_CW_SingleValueRange();
 	Test_LEDDriver_CW_CTBoundedRange();
+	Test_LEDDriver_CW_ConstantPower();
 	// support both indexing from 0 and 1
 	Test_LEDDriver_RGB(0);
 	Test_LEDDriver_RGB(1);

@@ -896,17 +896,27 @@ void LED_SetTemperature(int tmpInteger, bool bApply) {
 	ww = LED_GetTemperature0to1Range();
 	cw = 1 - ww;
 
-	//normalize to have a local max of 100%
-	if (ww > cw)
-		max_cw_ww = ww;
-	else
-		max_cw_ww = cw;
+	bool bConstantPowerCW = CFG_HasFlag(OBK_FLAG_LED_CONSTANT_POWER_CW);
+	bool bOldLinearMode = CFG_HasFlag(OBK_FLAG_LED_USE_OLD_LINEAR_MODE);
+	// same range as accepted by "led_gammaCtrl gamma", outside of it config is broken
+	bool bGammaValid = g_cfg.led_corr.led_gamma >= 1 && g_cfg.led_corr.led_gamma <= 3;
 
-	ww = ww / max_cw_ww;
-	cw = cw / max_cw_ww;
+	// default: normalize by max, so mid temperature drives both channels at 100% (2x power, heat).
+	// OBK_FLAG_LED_CONSTANT_POWER_CW: keep ww + cw = 1, total power depends only on brightness.
+	if (bConstantPowerCW == false) {
+		//normalize to have a local max of 100%
+		if (ww > cw)
+			max_cw_ww = ww;
+		else
+			max_cw_ww = cw;
+
+		ww = ww / max_cw_ww;
+		cw = cw / max_cw_ww;
+	}
 
 	//uncorrect for gamma to allow gamma correcting brightness later
-	if (g_cfg.led_corr.led_gamma >= 1 && g_cfg.led_corr.led_gamma <= 3) {
+	// (old linear mode has no gamma on output, so with constant power skip it to keep ww + cw = 1)
+	if (bGammaValid && !(bConstantPowerCW && bOldLinearMode)) {
 		ww = powf(ww, 1 / g_cfg.led_corr.led_gamma);
 		cw = powf(cw, 1 / g_cfg.led_corr.led_gamma);
 	}
