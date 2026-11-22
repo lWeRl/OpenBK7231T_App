@@ -22,4 +22,16 @@
 			Valid range is 0.0-10.0% of full range (including brightness 0). "channel messages" is useful in finding suitable
 			range: adjust brightness to desired minimum level and use the highest channel % value as brtMinX parameter.
 			Channels 0-2 is RGB, channels 3-4 is CW
+
+		How minimum brightness works:
+			At the lowest brightness the brightest channel of the group (RGB or CW) is set to brtMinX, so the bulb never goes
+			dark. The ratio between channels is kept, so the colour or white temperature does not drift.
+			The lift fades out smoothly and is gone at the light output of 33% brightness at gamma 2.2 (with another gamma the
+			point on the slider moves, so the light output there stays the same). Above it the output is the same as with brtMinX 0.
+			With a large brtMinX the fade point moves up a bit, so the brightness never drops while the slider goes up.
+			CW: when both white channels mix (mid temperature with flag 52 "Constant power CW mixing", shares 50/50), each of
+			them still gets brtMinCW. Mixed by temperature the brighter white channel is never below half, so the lift is
+			scaled by at most 2x. If white channels are set directly to a low level (e.g. by Device Groups),
+			they are not boosted more than that, so a deliberately dim white stays dim.
+			brtMinX 0 disables the minimum completely.
 		Use command "list" to view gamma and calibration settings.

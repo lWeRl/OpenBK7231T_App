@@ -423,6 +423,17 @@ void LED_ResendCurrentColors() {
 
 int led_gamma_enable_channel_messages = 0;
 
+// brtMin lift fades out at the light output of 33% brightness at the standard gamma 2.2;
+// with other gamma values the fade point on the slider moves, so the light output there stays the same
+#define LED_BRIGHT_MIN_FADE_BRIGHTNESS	0.33f
+#define LED_STANDARD_GAMMA				2.2f
+// at the fade point light output is at least this many times the lift,
+// so with a large brtMin the fade point moves up and brightness never drops while the slider goes up
+#define LED_BRIGHT_MIN_FADE_MARGIN		2.0f
+// two white channels sum to 1 when mixed by temperature, so the brighter one is never below half;
+// a lower share means the channels were set directly (dim on purpose) and brtMin must not boost them
+#define LED_CW_MIN_DOMINANT_SHARE		0.5f
+
 float led_gamma_correction (int color, float iVal) { // apply LED gamma and RGB correction
 	if ((color < 0) || (color > 4)) {
 		return iVal;
@@ -433,19 +444,39 @@ float led_gamma_correction (int color, float iVal) { // apply LED gamma and RGB 
 	}
 
 	// apply LED gamma correction:
+	float gamma = g_cfg.led_corr.led_gamma;
+	float oVal;
 
-	// this gamma correction function does not properly calculate gamma
-	// float ch_bright_min = g_cfg.led_corr.rgb_bright_min / 100;
-	// if (color > 2) {
-	//	ch_bright_min = g_cfg.led_corr.cw_bright_min / 100;
-	// }
-	// float oVal = (powf (brightnessNormalized0to1, g_cfg.led_corr.led_gamma) * (1 - ch_bright_min) + ch_bright_min) * iVal;
+	// minimum brightness: (c*b)^gamma = c^gamma * b^gamma, so colour share and brightness are separated
+	// and only the brightness part is lifted, ratio between channels stays unchanged
+	float brightMin = ((color < 3) ? g_cfg.led_corr.rgb_bright_min : g_cfg.led_corr.cw_bright_min) / 100.0f;
+	float gammaBright = powf(brightnessNormalized0to1, gamma);
+	float lift = 0;
+	if (brightMin > 0 && brightnessNormalized0to1 > 0 && iVal > 0) {
+		if (color >= 3) {
+			// keep the brighter white channel at brtMin, also when both channels mix at mid temperature
+			float maxWhite = (led_baseColors[3] > led_baseColors[4]) ? led_baseColors[3] : led_baseColors[4];
+			float maxWhiteShare = powf(maxWhite / 255.0f, gamma);
+			if (maxWhiteShare < LED_CW_MIN_DOMINANT_SHARE)
+				maxWhiteShare = LED_CW_MIN_DOMINANT_SHARE;
+			brightMin /= maxWhiteShare;
+		}
+		float fadeEnd = powf(LED_BRIGHT_MIN_FADE_BRIGHTNESS, LED_STANDARD_GAMMA);
+		if (fadeEnd < brightMin * LED_BRIGHT_MIN_FADE_MARGIN)
+			fadeEnd = brightMin * LED_BRIGHT_MIN_FADE_MARGIN;
+		if (gammaBright < fadeEnd)
+			lift = brightMin * (1 - gammaBright / fadeEnd);
+	}
 
-	// color value adjusted to float 0-1, modified by brightness
-	float brightnessCorrectedColor = iVal / 255.0f * brightnessNormalized0to1;
+	if (lift > 0) {
+		oVal = powf(iVal / 255.0f, gamma) * (gammaBright + lift) * 255.0f;
+	} else {
+		// color value adjusted to float 0-1, modified by brightness
+		float brightnessCorrectedColor = iVal / 255.0f * brightnessNormalized0to1;
 
-	// gamma correct the color value
-	float oVal = powf (brightnessCorrectedColor,  g_cfg.led_corr.led_gamma) * 255.0f;
+		// gamma correct the color value
+		oVal = powf (brightnessCorrectedColor, gamma) * 255.0f;
+	}
 
 	// apply RGB level correction:
 	if (color < 3) {
