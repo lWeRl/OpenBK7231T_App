@@ -1069,6 +1069,184 @@ void Test_LEDDriver_CW_CTBoundedRange() {
 	SELFTEST_ASSERT_CHANNEL(3, 100);
 	SELFTEST_ASSERT_CHANNEL(4, 100);
 }
+void Test_LEDDriver_CW_ConstantPower() {
+	int t;
+	char buffer[64];
+
+	// reset whole device
+	SIM_ClearOBK(0);
+
+	// CW bulb, cold on channel 3, warm on channel 4
+	PIN_SetPinRoleForPinIndex(24, IOR_PWM);
+	PIN_SetPinChannelForPinIndex(24, 3);
+	PIN_SetPinRoleForPinIndex(26, IOR_PWM);
+	PIN_SetPinChannelForPinIndex(26, 4);
+
+	CMD_ExecuteCommand("led_enableAll 1", 0);
+	CMD_ExecuteCommand("led_dimmer 100", 0);
+	// 100..500 gives round shares: 300 is the middle, 200 is 25% warm
+	CMD_ExecuteCommand("CTRange 100 500", 0);
+
+	// flag off: default max normalization stays as it was
+	CMD_ExecuteCommand("led_temperature 300", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 100.0f, 0.1f);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(4), 100.0f, 0.1f);
+	CMD_ExecuteCommand("led_temperature 200", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 100.0f, 0.1f);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(4), 33.33f, 0.1f);
+
+	// flag is listed on the flags page
+	Test_FakeHTTPClientPacket_GET("cfg_generic");
+	SELFTEST_ASSERT_HTML_REPLY_CONTAINS("Flag 52 - [LED] Constant power CW mixing");
+
+	CFG_SetFlag(OBK_FLAG_LED_CONSTANT_POWER_CW, true);
+
+	// scale ends are the same as before
+	CMD_ExecuteCommand("led_temperature 100", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 100.0f, 0.1f);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(4), 0.0f, 0.1f);
+	CMD_ExecuteCommand("led_temperature 500", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 0.0f, 0.1f);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(4), 100.0f, 0.1f);
+	// middle and quarter split the same total
+	CMD_ExecuteCommand("led_temperature 300", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 50.0f, 0.1f);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(4), 50.0f, 0.1f);
+	CMD_ExecuteCommand("led_temperature 200", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 75.0f, 0.1f);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(4), 25.0f, 0.1f);
+
+	// over the whole scale warm share is linear and the sum is constant,
+	// at full and at half brightness (gamma 2.2: 0.5^2.2 = 21.76%)
+	for (t = 100; t <= 500; t += 10) {
+		snprintf(buffer, sizeof(buffer), "led_temperature %i", t);
+		CMD_ExecuteCommand("led_dimmer 100", 0);
+		CMD_ExecuteCommand(buffer, 0);
+		SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(4), (t - 100) / 4.0f, 0.1f);
+		SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3) + CHANNEL_GetFloat(4), 100.0f, 0.2f);
+		CMD_ExecuteCommand("led_dimmer 50", 0);
+		SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3) + CHANNEL_GetFloat(4), 21.76f, 0.1f);
+	}
+
+	// CTRange is still respected
+	CMD_ExecuteCommand("led_dimmer 100", 0);
+	CMD_ExecuteCommand("CTRange 200 400", 0);
+	CMD_ExecuteCommand("led_temperature 300", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 50.0f, 0.1f);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(4), 50.0f, 0.1f);
+
+	// old linear mode has no output gamma, sum must still be constant
+	CFG_SetFlag(OBK_FLAG_LED_USE_OLD_LINEAR_MODE, true);
+	CMD_ExecuteCommand("led_temperature 300", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 50.0f, 0.1f);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(4), 50.0f, 0.1f);
+	CMD_ExecuteCommand("led_dimmer 50", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3) + CHANNEL_GetFloat(4), 50.0f, 0.2f);
+
+	CFG_SetFlag(OBK_FLAG_LED_USE_OLD_LINEAR_MODE, false);
+	CFG_SetFlag(OBK_FLAG_LED_CONSTANT_POWER_CW, false);
+}
+void Test_LEDDriver_BrtMin() {
+	int i;
+	float prev, cur;
+	char buffer[64];
+
+	// reset whole device
+	SIM_ClearOBK(0);
+
+	// CW bulb, cold on channel 3, warm on channel 4
+	PIN_SetPinRoleForPinIndex(24, IOR_PWM);
+	PIN_SetPinChannelForPinIndex(24, 3);
+	PIN_SetPinRoleForPinIndex(26, IOR_PWM);
+	PIN_SetPinChannelForPinIndex(26, 4);
+
+	CMD_ExecuteCommand("led_enableAll 1", 0);
+	CMD_ExecuteCommand("CTRange 100 500", 0);
+	// cold end of the scale
+	CMD_ExecuteCommand("led_temperature 100", 0);
+
+	// brtMin 0 is plain gamma: 0.1^2.2 = 0.63%
+	CMD_ExecuteCommand("led_gammaCtrl brtMinCW 0", 0);
+	CMD_ExecuteCommand("led_dimmer 10", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 0.631f, 0.01f);
+
+	// lowest step is lifted to brtMin, the other channel stays off
+	CMD_ExecuteCommand("led_gammaCtrl brtMinCW 5", 0);
+	CMD_ExecuteCommand("led_dimmer 1", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 5.0f, 0.05f);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(4), 0.0f, 0.001f);
+	// above the fade point output is the same as without brtMin
+	CMD_ExecuteCommand("led_dimmer 40", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 13.32f, 0.01f);
+	CMD_ExecuteCommand("led_dimmer 100", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 100.0f, 0.01f);
+
+	// mid temperature without flag 52: both channels at 100% share, both lifted to brtMin
+	CMD_ExecuteCommand("led_temperature 300", 0);
+	CMD_ExecuteCommand("led_dimmer 1", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 5.0f, 0.05f);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(4), 5.0f, 0.05f);
+
+	// mid temperature with flag 52: shares are 50/50, each channel still gets brtMin,
+	// so the bulb does not go dark in the middle of the scale
+	CFG_SetFlag(OBK_FLAG_LED_CONSTANT_POWER_CW, true);
+	CMD_ExecuteCommand("led_temperature 300", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 5.0f, 0.05f);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(4), 5.0f, 0.05f);
+	// at 50% the lift is gone and the sum is constant again
+	CMD_ExecuteCommand("led_dimmer 50", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 10.88f, 0.01f);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(4), 10.88f, 0.01f);
+
+	// brightness never drops while the slider goes up, also with high gamma and large brtMin
+	CMD_ExecuteCommand("led_gammaCtrl gamma 3", 0);
+	CMD_ExecuteCommand("led_gammaCtrl brtMinCW 10", 0);
+	CMD_ExecuteCommand("led_temperature 300", 0);
+	prev = 0;
+	for (i = 1; i <= 100; i++) {
+		snprintf(buffer, sizeof(buffer), "led_dimmer %i", i);
+		CMD_ExecuteCommand(buffer, 0);
+		cur = CHANNEL_GetFloat(3) + CHANNEL_GetFloat(4);
+		SELFTEST_ASSERT(cur >= prev - 0.001f);
+		prev = cur;
+	}
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(prev, 100.0f, 0.1f);
+	CMD_ExecuteCommand("led_gammaCtrl gamma 2.2", 0);
+	CMD_ExecuteCommand("led_gammaCtrl brtMinCW 5", 0);
+	CFG_SetFlag(OBK_FLAG_LED_CONSTANT_POWER_CW, false);
+
+	// white set directly and dim on purpose is not boosted at full brightness: (25/255)^2.2 = 0.60%
+	CMD_ExecuteCommand("led_dimmer 100", 0);
+	LED_SetFinalCW(25, 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 0.604f, 0.01f);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(4), 0.0f, 0.001f);
+
+	// off is still off
+	CMD_ExecuteCommand("led_temperature 300", 0);
+	CMD_ExecuteCommand("led_dimmer 1", 0);
+	CMD_ExecuteCommand("led_enableAll 0", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 0.0f, 0.001f);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(4), 0.0f, 0.001f);
+
+	// RGB bulb, brtMinRGB lifts the lowest step the same way
+	SIM_ClearOBK(0);
+	PIN_SetPinRoleForPinIndex(24, IOR_PWM);
+	PIN_SetPinChannelForPinIndex(24, 1);
+	PIN_SetPinRoleForPinIndex(26, IOR_PWM);
+	PIN_SetPinChannelForPinIndex(26, 2);
+	PIN_SetPinRoleForPinIndex(9, IOR_PWM);
+	PIN_SetPinChannelForPinIndex(9, 3);
+
+	CMD_ExecuteCommand("led_enableAll 1", 0);
+	CMD_ExecuteCommand("led_basecolor_rgb FF0000", 0);
+	CMD_ExecuteCommand("led_gammaCtrl brtMinRGB 5", 0);
+	CMD_ExecuteCommand("led_dimmer 1", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(1), 5.0f, 0.05f);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(2), 0.0f, 0.001f);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(3), 0.0f, 0.001f);
+	CMD_ExecuteCommand("led_dimmer 100", 0);
+	SELFTEST_ASSERT_FLOATCOMPAREEPSILON(CHANNEL_GetFloat(1), 100.0f, 0.01f);
+}
 void Test_LEDDriver_RGB_ColorBlendLimit() {
 	// reset whole device
 	SIM_ClearOBK(0);
@@ -1133,6 +1311,8 @@ void Test_LEDDriver() {
 	Test_LEDDriver_CW_OtherChannels();
 	Test_LEDDriver_CW_SingleValueRange();
 	Test_LEDDriver_CW_CTBoundedRange();
+	Test_LEDDriver_CW_ConstantPower();
+	Test_LEDDriver_BrtMin();
 	// support both indexing from 0 and 1
 	Test_LEDDriver_RGB(0);
 	Test_LEDDriver_RGB(1);

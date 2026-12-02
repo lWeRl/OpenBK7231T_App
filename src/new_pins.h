@@ -1428,8 +1428,13 @@ typedef struct pinsState_s {
 #define OBK_FLAG_HTTP_NO_ONOFF_WORDS				49
 #define OBK_FLAG_MQTT_NEVERAPPENDGET				50
 #define OBK_FLAG_WIFI_ENHANCED_FAST_CONNECT			51
+// By default CW mixing normalizes warm/cold by the brighter channel, so at mid temperature
+// both channels run at 100%: power and heat are doubled there, and the scale ends look
+// half as bright as the middle. This flag keeps warm + cold shares at 1 instead, so total
+// power depends only on brightness. Recommended for linear-driver bulbs in closed fixtures.
+#define OBK_FLAG_LED_CONSTANT_POWER_CW				52
 
-#define OBK_TOTAL_FLAGS 52
+#define OBK_TOTAL_FLAGS 53
 
 #define LOGGER_FLAG_MQTT_DEDUPER					1
 #define LOGGER_FLAG_POWER_SAVE						2
